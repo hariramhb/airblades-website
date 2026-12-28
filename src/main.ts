@@ -2,7 +2,6 @@ import './styles.css';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
-import { BLADES } from './brand';
 import { CONTACT_EMAIL, FINISHES, lightsFor, type Finish, type Light } from './data';
 import type { FanApi, FanState } from './fan/types';
 
@@ -19,9 +18,6 @@ const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const pad2 = (n: number) => String(n).padStart(2, '0');
-const markSvg = BLADES.map((d) => `<path d="${d}"/>`).join('');
-$('#navBlades').innerHTML = markSvg;
-$$('.footBlades').forEach((g) => (g.innerHTML = markSvg));
 
 /* ------------------------------------------------------------ smooth scroll */
 
@@ -60,8 +56,16 @@ function hasWebGL() {
 
 /* ------------------------------------------------------------ worlds */
 
-let cur = 2; // Walnut & Black opens the site (a link can open another: ?finish=midnight)
-{ const q = new URLSearchParams(location.search).get('finish'); const k = FINISHES.findIndex((f) => f.id === q); if (k >= 0) cur = k; }
+// a fresh visit opens on the first finish; a refresh keeps the finish you were on; a link can name one (?finish=walnut)
+let cur = 0;
+{
+  const q = new URLSearchParams(location.search).get('finish');
+  const k = FINISHES.findIndex((f) => f.id === (q || sessionStorage.getItem('ab-finish')));
+  if (k >= 0) cur = k;
+}
+// we put the scroll back ourselves once the page has laid out, so the browser must not jump first
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+addEventListener('pagehide', () => sessionStorage.setItem('ab-scroll', String(Math.round(lenis ? lenis.scroll : scrollY))));
 let lightSel = 0; // ring colour chosen with the dots
 let lastHue = -1;
 let LIGHTS: Light[] = lightsFor(FINISHES[cur].id); // the three ring colours of the active finish
@@ -129,7 +133,7 @@ function hsl(hex: string) {
 function tintScreens(accent: string) {
   const [h, s] = hsl(accent);
   const rot = h - APP_HSL[0];
-  const sat = Math.max(0.35, Math.min(1.3, s / APP_HSL[1]));
+  const sat = Math.max(0.7, Math.min(1.3, s / APP_HSL[1]));
   document.documentElement.style.setProperty('--appf', `hue-rotate(${rot.toFixed(0)}deg) saturate(${sat.toFixed(2)})`);
 }
 
@@ -180,6 +184,7 @@ function setFinish(i: number, dir = 0) {
   const f = FINISHES[i];
   const swap = () => {
     cur = i;
+    sessionStorage.setItem('ab-finish', f.id);
     setWorld(f);
     fillFinish(i);
     fan?.setFinish(f.id, true);
@@ -312,13 +317,12 @@ function intro(): Promise<void> {
   if (reduce || sessionStorage.getItem('ab-intro')) { el.remove(); return Promise.resolve(); }
   sessionStorage.setItem('ab-intro', '1');
   el.classList.add('is-on');
-  $('.intro-blades', el).innerHTML = markSvg;
   return new Promise((done) => {
     const tl = gsap.timeline({ onComplete: () => { el.remove(); done(); } });
-    tl.from('.intro-blades', { rotate: -160, scale: 2.6, opacity: 0, duration: 1, ease: 'expo.out', transformOrigin: '50% 50%' })
-      .to('.intro-ring', { strokeDashoffset: 0, duration: 0.6, ease: 'power2.inOut' }, 0.35)
-      .from('.intro-word', { opacity: 0, letterSpacing: '0.3em', duration: 0.8, ease: 'expo.out' }, 0.3)
-      .to(el, { opacity: 0, duration: 0.45, ease: 'power2.out' }, 1.15);
+    // the name alone is the logo: it settles from wide spacing while a hairline draws beneath it
+    tl.from('.intro-word', { opacity: 0, letterSpacing: '0.35em', filter: 'blur(8px)', duration: 1.1, ease: 'expo.out' })
+      .from('.intro-line', { scaleX: 0, duration: 0.8, ease: 'power2.inOut' }, 0.3)
+      .to(el, { opacity: 0, duration: 0.5, ease: 'power2.out' }, 1.45);
     const skip = () => tl.progress(1);
     el.addEventListener('click', skip, { once: true });
     addEventListener('keydown', skip, { once: true });
@@ -337,6 +341,8 @@ function navTick(y: number) {
   const dark = under && under.matches('.detail, .light, .footer') && !(under.matches('.light') && under.getBoundingClientRect().bottom < innerHeight * 0.6);
   const c = !under || under.matches('.hero, .register') ? 'var(--x)' : dark ? 'var(--p)' : 'var(--d)';
   nav.style.setProperty('--navc', c);
+  // the footer carries its own logo and links, so the floating bar steps aside over it
+  nav.classList.toggle('is-away', !!under && under.matches('.footer'));
   lastY = y;
 }
 
@@ -589,13 +595,13 @@ ScrollTrigger.matchMedia({
   ScrollTrigger.create({ trigger: '.miro', start: 'top 70%', once: true, onEnter: () => play(0) });
 })();
 
-/* ------------------------------------------------------------ footer: type field and magnetic buttons */
+/* ------------------------------------------------------------ footer: the logo field and magnetic buttons */
 
 (() => {
   const field = $('#footField');
-  // the logo itself: the blade mark, a light "Air" and an italic "Blades", one letter at a time so each can lean
+  // the logo itself: a light "Air" and an italic "Blades", one letter at a time so each can lean
   const word = (w: string, cls: string) => w.split('').map((c) => `<span class="fl ${cls}" aria-hidden="true">${c}</span>`).join('');
-  field.innerHTML = `<svg class="fl fl-mark" viewBox="-118 -118 236 236" aria-hidden="true">${markSvg}</svg>${word('Air', 'wm-air')}${word('Blades', 'wm-blades')}`;
+  field.innerHTML = `${word('Air', 'wm-air')}${word('Blades', 'wm-blades')}`;
   const letters = $$<HTMLElement>('.fl', field);
   if (reduce) return;
   // each letter rises and turns towards the pointer, more the closer it is
@@ -669,6 +675,13 @@ async function start() {
   await document.fonts.ready;
   sizeGiant();
   ScrollTrigger.refresh();
+  // after a refresh, go back to where the visitor was; a fresh visit (or a #link) is left alone
+  const back = Number(sessionStorage.getItem('ab-scroll') || 0);
+  const reloaded = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+  if (reloaded && back > 0 && !location.hash) {
+    if (lenis) lenis.scrollTo(back, { immediate: true, force: true }); else scrollTo(0, back);
+    ScrollTrigger.update();
+  } else if (!location.hash) scrollTo(0, 0);
 }
 
 intro().then(() => {
