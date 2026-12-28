@@ -1,0 +1,5 @@
+node_modules/
+dist/
+unused-assets/
+*.log
+.DS_Store
